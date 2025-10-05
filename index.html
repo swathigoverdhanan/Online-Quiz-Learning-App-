@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Online Quiz & Learning App</title>
+<style>
+body { font-family: sans-serif; margin: 20px; background: #f4f4f4; color: #333; }
+.container { max-width: 700px; margin: auto; background: #fff; padding: 20px; border-radius: 10px; box-shadow:0 2px 10px rgba(0,0,0,.2); }
+h1, h2 { text-align: center; }
+button { padding: 8px 12px; margin: 5px; border:none; border-radius:4px; background:#007bff; color:#fff; cursor:pointer; }
+button:hover { background:#0056b3; }
+ul { list-style: none; padding: 0; }
+li { padding: 8px; margin: 5px 0; border:1px solid #ccc; border-radius:4px; cursor:pointer; }
+li.selected { background:#007bff; color:#fff; }
+.timer { text-align:right; font-weight:bold; }
+.score { font-size:1.2rem; text-align:center; margin-top:10px; }
+.error { color:red; text-align:center; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Online Quiz & Learning App</h1>
+  <div class="timer" id="timer">Time Left: 0s</div>
+  <div id="quizContainer"></div>
+  <div class="score" id="scoreDisplay"></div>
+  <div class="error" id="errorMsg"></div>
+</div>
+
+<script>
+class Question {
+  constructor({question, options, answer}) {
+    this.question = question;
+    this.options = options;
+    this.answer = answer;
+  }
+
+  isCorrect(selected) {
+    return selected === this.answer;
+  }
+}
+
+class Quiz {
+  constructor(questions=[], timePerQuestion=15) {
+    this.questions = questions;
+    this.currentIndex = 0;
+    this.score = 0;
+    this.timeLeft = timePerQuestion;
+    this.timePerQuestion = timePerQuestion;
+    this.timerInterval = null;
+  }
+
+  currentQuestion() {
+    return this.questions[this.currentIndex];
+  }
+
+  answer(selected) {
+    if(this.currentQuestion().isCorrect(selected)) this.score++;
+    this.currentIndex++;
+    this.resetTimer();
+  }
+
+  isFinished() {
+    return this.currentIndex >= this.questions.length;
+  }
+
+  startTimer(onTick, onEnd) {
+    this.timeLeft = this.timePerQuestion;
+    onTick(this.timeLeft);
+    this.timerInterval = setInterval(()=>{
+      this.timeLeft--;
+      onTick(this.timeLeft);
+      if(this.timeLeft<=0){
+        clearInterval(this.timerInterval);
+        onEnd();
+      }
+    },1000);
+  }
+
+  resetTimer() {
+    if(this.timerInterval) clearInterval(this.timerInterval);
+    this.timeLeft = this.timePerQuestion;
+  }
+}
+
+// Fallback questions
+const fallbackQuestions = [
+  {question:"What is 2+2?", options:["3","4","5","6"], answer:"4"},
+  {question:"Capital of France?", options:["Paris","Berlin","London","Rome"], answer:"Paris"},
+  {question:"HTML stands for?", options:["Hyper Text Markup","Home Tool","Hyperlinks","HighText"], answer:"Hyper Text Markup"}
+];
+
+const quizContainer = document.getElementById('quizContainer');
+const timerEl = document.getElementById('timer');
+const scoreEl = document.getElementById('scoreDisplay');
+const errorEl = document.getElementById('errorMsg');
+
+async function fetchQuestions(){
+  try {
+    // Example API: Open Trivia DB
+    const res = await fetch('https://opentdb.com/api.php?amount=5&type=multiple');
+    const data = await res.json();
+    if(data.results && data.results.length>0){
+      return data.results.map(q=>{
+        const options = [...q.incorrect_answers, q.correct_answer];
+        options.sort(()=>Math.random()-0.5);
+        return new Question({question: q.question, options, answer: q.correct_answer});
+      });
+    } else throw new Error("No questions returned");
+  } catch(e){
+    console.warn('API failed, using fallback questions', e);
+    return fallbackQuestions.map(q=>new Question(q));
+  }
+}
+
+function saveProgress(quiz){
+  sessionStorage.setItem('quiz_progress', JSON.stringify({
+    currentIndex: quiz.currentIndex,
+    score: quiz.score
+  }));
+}
+
+function saveHighScore(score){
+  const highScore = parseInt(localStorage.getItem('quiz_highscore')||0);
+  if(score>highScore) localStorage.setItem('quiz_highscore', score);
+}
+
+function renderQuiz(quiz){
+  quizContainer.innerHTML='';
+  scoreEl.textContent=`Score: ${quiz.score}`;
+  if(quiz.isFinished()){
+    quizContainer.innerHTML=`<h2>Quiz Finished!</h2><p>Your Score: ${quiz.score} / ${quiz.questions.length}</p>`;
+    saveHighScore(quiz.score);
+    return;
+  }
+  const q = quiz.currentQuestion();
+  const questionEl = document.createElement('h2');
+  questionEl.innerHTML = q.question;
+  const ul = document.createElement('ul');
+  q.options.forEach(opt=>{
+    const li = document.createElement('li');
+    li.innerHTML = opt;
+    li.addEventListener('click', ()=>{
+      quiz.answer(opt);
+      saveProgress(quiz);
+      renderQuiz(quiz);
+      startTimerForQuestion(quiz);
+    });
+    ul.appendChild(li);
+  });
+  quizContainer.appendChild(questionEl);
+  quizContainer.appendChild(ul);
+}
+
+function startTimerForQuestion(quiz){
+  quiz.startTimer(
+    t=>timerEl.textContent=`Time Left: ${t}s`,
+    ()=>{
+      quiz.answer(null); // no answer
+      renderQuiz(quiz);
+      startTimerForQuestion(quiz);
+    }
+  );
+}
+
+// Initialize
+(async function(){
+  try{
+    const questions = await fetchQuestions();
+    const quiz = new Quiz(questions, 15);
+
+    // Restore progress if any
+    const saved = sessionStorage.getItem('quiz_progress');
+    if(saved){
+      const obj = JSON.parse(saved);
+      quiz.currentIndex = obj.currentIndex;
+      quiz.score = obj.score;
+    }
+
+    renderQuiz(quiz);
+    startTimerForQuestion(quiz);
+  }catch(e){
+    errorEl.textContent='Failed to load quiz.';
+    console.error(e);
+  }
+})();
+</script>
+</body>
+</html>
